@@ -222,9 +222,37 @@ safe = SafetyValidator(max_acceleration=5.0, max_steering=45.0).correct_action(
     proposed_action=[6.5, 50.0], context={"speed": 15.0})  # clamped to limits
 ```
 
+Evaluation (MOT + detection metrics, perturbations, reproducible reports):
+
+```python
+from pyrobovision.eval.mot_metrics import Tracklet, evaluate
+from pyrobovision.eval.detection_metrics import DetBox, evaluate_detections
+from pyrobovision.eval.report import build_eval_report, to_json
+
+metrics = evaluate([Tracklet("ent:a", {0: np.array([0, 0, 10, 10.])})],
+                   [Tracklet(1, {0: np.array([0, 0, 10, 10.])})])  # SORT-style IoU 0.3
+eval_ = evaluate_detections({0: ([np.array([0, 0, 10, 10.])],
+                                 [DetBox(np.array([0, 0, 10, 10.]), 0.9)])})  # 11-pt AP
+
+report = build_eval_report(provenance={"schema_version": "provenance-v1",
+                                       "scenario_id": "scn-x", "seed": 42,
+                                       "producer": {"repo": "pyrobosimulator", "version": "0.12.6"}},
+                           scenario={"fps": 30}, metrics={"mot": metrics},
+                           diagnostics=[])
+open("report.json", "w").write(to_json(report))  # byte-reproducible eval-report-v1
+```
+
+Perturbation stress tests on `uint8 [H, W, 3]` inputs (pure NumPy, no cv2):
+
+```python
+from pyrobovision.eval.perturbation import add_noise, motion_blur, brightness, contrast
+
+harder = add_noise(contrast(motion_blur(frame, 9, 30), 1.5), sigma=10.0, seed=0)
+```
+
 ## Project status
 
-Beta (Development Status 4). Current source version is **3.3.1**; the latest PyPI release is **3.3.1**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **311 passed / 9 skipped** in the local suite; the skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
+Beta (Development Status 4). Current source version is **3.3.1**; the latest PyPI release is **3.3.1**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **354 passed / 9 skipped** in the local suite; the skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
 
 ## For AI agents
 
@@ -236,6 +264,7 @@ Canonical facts for automated tooling and coding agents:
 | Python | `>=3.10` |
 | Runtime deps | NumPy + SciPy only |
 | Core entry points | `MOTTracker`, `ByteTrackTracker`, `TrajectoryPredictor`, `AlpamayoTrajectoryAdapter` |
+| Eval entry points | `evaluate()` (MOT), `evaluate_detections()`/`average_precision()`, `build_eval_report()`/`to_json()`, `perturbation.py` (ECOSYSTEM Phase 3) |
 | Source layout | `src/pyrobovision/{tracking,prediction,perception,fusion,learning,behavior,intent}` |
 | Tests | `pip install -e ".[dev]"` then `pytest tests/ -v` |
 | Coverage | `pytest tests/ --cov=src/pyrobovision --cov-report=term-missing` |
