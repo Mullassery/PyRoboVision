@@ -85,4 +85,14 @@ def validate_eval_report(report: Dict[str, Any]) -> None:
     prov = report.get("provenance") or {}
     if prov.get("schema_version") != "provenance-v1":
         raise ValueError("provenance must be a provenance-v1 block")
+    # provenance-v1 identity fields: without them a report cannot be traced
+    # back to the scenario/dataset that produced it
+    missing = [k for k in ("scenario_id", "seed", "data_origin") if prov.get(k) is None]
+    producer = prov.get("producer") if isinstance(prov.get("producer"), dict) else {}
+    if not (producer.get("repo") or producer.get("name")):
+        missing.append("producer.repo")
+    if not producer.get("version"):
+        missing.append("producer.version")
+    if missing:
+        raise ValueError(f"provenance-v1 block missing {missing}")
     json.dumps(_jsonify(report), allow_nan=False)  # strict serializability

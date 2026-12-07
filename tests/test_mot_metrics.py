@@ -241,3 +241,16 @@ class TestByteTrack:
         assert m["id_switches"] == 0
         assert m["precision"] == pytest.approx(1.0)
         assert m["recall"] >= 0.8
+
+
+def test_nan_boxes_mean_not_visible():
+    """PyRoboFrames hands over NaN rows for 'not visible'; they must not count as FN."""
+    from pyrobovision.eval.mot_metrics import Tracklet, evaluate
+
+    nan = np.full(4, np.nan)
+    box = np.array([10.0, 10.0, 20.0, 20.0])
+    gt = [Tracklet("visible", {0: box, 1: box}), Tracklet("hidden", {0: nan, 1: nan})]
+    pred = [Tracklet("p", {0: box, 1: box}), Tracklet("q", {0: nan})]
+    m = evaluate(gt, pred)
+    assert m["recall"] == 1.0 and m["precision"] == 1.0
+    assert m["fn"] == 0 and m["fp"] == 0

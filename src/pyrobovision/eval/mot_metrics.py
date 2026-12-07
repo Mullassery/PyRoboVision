@@ -5,7 +5,9 @@ SORT-style per-frame greedy IoU matching.
 
 Ground truth follows the worldstate-v1 bbox2d convention: one tracklet per
 entity — a ``{frame_index: bbox}`` mapping of ``[x1, y1, x2, y2]`` arrays, with
-``None`` (or a missing frame) marking the entity as not visible.
+``None``, a missing frame, or an all-NaN box marking the entity as not
+visible. (PyRoboFrames stores "not visible" as NaN rows in its
+``annotations.gt.*`` columns, so its arrays can be passed in directly.)
 
 Returned metrics: ``precision``, ``recall``, ``id_switches``,
 ``mostly_tracked_ratio``, ``fragmentations``, ``mean_center_error_px``.
@@ -74,6 +76,16 @@ def greedy_match(
     return out
 
 
+def _box_or_none(bbox: Any) -> Optional[np.ndarray]:
+    """Normalize one frame's box: None / NaN (not visible) -> None."""
+    if bbox is None:
+        return None
+    arr = np.asarray(bbox, dtype=np.float64).reshape(-1)
+    if arr.size != 4 or np.isnan(arr).any():
+        return None
+    return arr
+
+
 def _center(bbox: np.ndarray) -> np.ndarray:
     bbox = np.asarray(bbox, dtype=np.float64)
     return np.array([(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2])
@@ -98,12 +110,18 @@ def evaluate(
         ``fragmentations`` (matched→unmatched→matched transitions),
         ``mean_center_error_px`` (mean matched-frame center distance).
     """
-    gt_map = {t.track_id: dict(t.frames) for t in gt_tracklets}
-    pred_by_id = {t.track_id: dict(t.frames) for t in pred_tracklets}
+    gt_map = {
+        t.track_id: {f: _box_or_none(b) for f, b in t.frames.items()} for t in gt_tracklets
+    }
+    pred_by_id = {
+        t.track_id: {f: b for f, b in ((f, _box_or_none(b)) for f, b in t.frames.items())
+                     if b is not None}
+        for t in pred_tracklets
+    }
 
     frame_ids = sorted({f for frames in gt_map.values() for f in frames})
     if not frame_ids:
-        pred_only_frames = {f for t in pred_tracklets for f in t.frames}
+        pred_only_frames = {f for frames in pred_by_id.values() for f in frames}
         frame_ids = sorted(pred_only_frames)
     total_frames = len(frame_ids)
 

@@ -118,3 +118,18 @@ class TestRoundTrip:
         assert back["provenance"]["seed"] == 42
         # reproducible: same builder -> same bytes
         assert to_json(_report()) == payload
+
+
+class TestProvenanceIdentity:
+    @pytest.mark.parametrize("field", ["scenario_id", "seed", "data_origin"])
+    def test_rejects_missing_identity_field(self, field):
+        r = _report()
+        del r["provenance"][field]
+        with pytest.raises(ValueError, match=field):
+            validate_eval_report(r)
+
+    def test_rejects_producer_without_repo(self):
+        r = _report()
+        r["provenance"]["producer"] = {"version": "0.12.6"}
+        with pytest.raises(ValueError, match="producer.repo"):
+            validate_eval_report(r)

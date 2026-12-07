@@ -71,6 +71,7 @@ from .integrations.supervision_adapter import (
     detections_from_supervision,
     tracks_to_supervision,
 )
+from .integrations.studio_tracks import TracksExport
 from .intent import (
     Intent,
     IntentPredictor,
@@ -168,6 +169,7 @@ __all__: Final[list[str]] = [
     # Fusion
     "SensorFusionEngine",
     "SupervisionTrackerAdapter",
+    "TracksExport",
     "SupervisionUnavailable",
     "Track",
     "Trainer",
