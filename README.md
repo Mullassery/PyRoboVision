@@ -252,7 +252,7 @@ harder = add_noise(contrast(motion_blur(frame, 9, 30), 1.5), sigma=10.0, seed=0)
 
 ## Project status
 
-Beta (Development Status 4). Current source version is **3.3.1**; the latest PyPI release is **3.3.1**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **354 passed / 9 skipped** in the local suite; the skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
+Beta (Development Status 4). Current source version is **3.4.0**; the latest PyPI release is **3.3.1**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **354 passed / 9 skipped** in the local suite; the skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
 
 ## For AI agents
 

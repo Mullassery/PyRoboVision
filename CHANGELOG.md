@@ -11,6 +11,16 @@ was not retroactively reconstructed into this format — see `git log` and
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-07
+
+### Added (robotics ecosystem)
+- `pyrobovision.eval`: MOT metrics (SORT conventions), detection precision/recall/F1 sweep with 11-point AP, pure-NumPy perturbations, and the reproducible `eval-report-v1` format.
+- `TracksExport`: writes PyRoboStudio's tracks export (schema "1") from tracker state.
+
+### Fixed (robotics ecosystem)
+- MOT evaluation treats all-NaN boxes as not visible, so PyRoboFrames ground-truth arrays can be passed directly.
+- `eval-report-v1` rejects provenance without scenario, seed, data origin or producer.
+
 ### Added
 - `DepthMap.calibrate_metric_scale(...)` converts MiDaS relative depth to
   metric meters from one or more known reference points.
