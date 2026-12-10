@@ -1,7 +1,7 @@
 # Security Vulnerability Audit - PyRoboVision
 
 **Audit Date:** 2026-10-27
-**Repository:** /Users/georgimullassery/Desktop/Projects/PyRoboVision
+**Repository:** https://github.com/Mullassery/PyRoboVision
 **Total Findings:** 5
 
 ## Summary
