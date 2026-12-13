@@ -7,7 +7,9 @@ Two backends are available via ``DepthEstimator(model=...)``:
   metrically accurate depth — it assigns closer/farther values based on local
   edge density as a crude proxy. Useful for exercising the rest of the
   pipeline (3D bbox conversion, occupancy grids, etc.) without installing
-  PyTorch. Do not use it for anything depth-accuracy sensitive.
+  PyTorch. Do not use it for anything depth-accuracy sensitive. Omitting
+  ``model`` emits ``PlaceholderDepthWarning`` once per estimator; every
+  ``DepthMap`` records its ``backend`` and exposes ``is_placeholder``.
 - ``"midas"``: real monocular depth inference using Intel ISL's MiDaS
   (``MiDaS_small``) via ``torch.hub``. Produces genuine learned *relative*
   (inverse) depth, converted here into an ordered depth map. This requires
@@ -18,6 +20,7 @@ Two backends are available via ``DepthEstimator(model=...)``:
   reference distance.
 """
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,6 +28,17 @@ from scipy.ndimage import median_filter as _ndi_median_filter
 from scipy.ndimage import sobel as _ndi_sobel
 
 _VALID_MODELS = ("heuristic", "midas")
+
+#: Backends that do not run a learned depth model.
+PLACEHOLDER_BACKENDS = frozenset({"heuristic"})
+
+
+class PlaceholderDepthWarning(UserWarning):
+    """Emitted when depth comes from the Sobel-edge placeholder by default.
+
+    Pass ``DepthEstimator(model="heuristic")`` explicitly to acknowledge the
+    placeholder and silence it, or ``model="midas"`` for real inference.
+    """
 
 
 @dataclass
@@ -34,6 +48,14 @@ class DepthMap:
     shift: float
     min_depth: float
     max_depth: float
+    #: Backend that produced the map (``"heuristic"``, ``"midas"``), or
+    #: ``"unknown"`` for maps built directly by callers.
+    backend: str = "unknown"
+
+    @property
+    def is_placeholder(self) -> bool:
+        """True when the map came from a backend that is not a learned model."""
+        return self.backend.split("+", 1)[0] in PLACEHOLDER_BACKENDS
 
     def get_depth(self, x: int, y: int) -> float:
         if 0 <= y < self.data.shape[0] and 0 <= x < self.data.shape[1]:
@@ -70,6 +92,7 @@ class DepthMap:
             shift=self.shift,
             min_depth=self.min_depth,
             max_depth=self.max_depth,
+            backend=self.backend,
         )
 
     def downsample(self, factor: int = 2) -> "DepthMap":
@@ -86,6 +109,7 @@ class DepthMap:
             shift=self.shift,
             min_depth=self.min_depth,
             max_depth=self.max_depth,
+            backend=self.backend,
         )
 
     def calibrate_metric_scale(
@@ -145,6 +169,7 @@ class DepthMap:
             shift=float(shift),
             min_depth=float(calibrated.min()),
             max_depth=float(calibrated.max()),
+            backend=self.backend,
         )
 
     def to_3d(self, fx: float, fy: float, cx: float, cy: float) -> np.ndarray:
@@ -167,8 +192,9 @@ class DepthEstimator:
     """Monocular depth estimation with a real-model backend and a placeholder.
 
     Args:
-        model: ``"heuristic"`` (default, no extra deps, NOT a real depth
-            model — see module docstring) or ``"midas"`` (real MiDaS_small
+        model: ``"heuristic"`` (no extra deps, NOT a real depth model —
+            see module docstring; also used when ``model`` is omitted, in
+            which case the first estimate emits ``PlaceholderDepthWarning``) or ``"midas"`` (real MiDaS_small
             inference, requires ``pip install "pyrobovision[depth]"``).
         min_depth: Minimum plausible depth (meters), used for clipping.
         max_depth: Maximum plausible depth (meters), used for clipping.
@@ -179,12 +205,17 @@ class DepthEstimator:
 
     def __init__(
         self,
-        model: str = "heuristic",
+        model: "str | None" = None,
         min_depth: float = 0.1,
         max_depth: float = 100.0,
         scale: float = 0.001,
         device: str = "cpu",
     ):
+        # ``None`` means "caller did not choose": still the dependency-free
+        # heuristic, but the first estimate warns that it is a placeholder.
+        self._placeholder_by_default = model is None
+        if model is None:
+            model = "heuristic"
         if model not in _VALID_MODELS:
             raise ValueError(f"model must be one of {_VALID_MODELS}, got {model!r}")
 
@@ -206,6 +237,17 @@ class DepthEstimator:
     def estimate_depth(self, image: np.ndarray, use_median: bool = True) -> DepthMap:
         if self.model == "midas":
             return self._estimate_depth_midas(image)
+        if self._placeholder_by_default:
+            self._placeholder_by_default = False  # warn once per estimator
+            warnings.warn(
+                "DepthEstimator() defaulted to the 'heuristic' backend, a "
+                "Sobel-edge placeholder that is not a learned depth model. "
+                "Pass model='midas' (pip install \"pyrobovision[depth]\") for "
+                "real inference, or model='heuristic' to acknowledge the "
+                "placeholder.",
+                PlaceholderDepthWarning,
+                stacklevel=2,
+            )
         return self._estimate_depth_heuristic(image, use_median=use_median)
 
     # -- Real model: MiDaS --------------------------------------------
@@ -271,6 +313,7 @@ class DepthEstimator:
             shift=0.0,
             min_depth=self.min_depth,
             max_depth=self.max_depth,
+            backend="midas",
         )
 
     @staticmethod
@@ -340,6 +383,7 @@ class DepthEstimator:
             shift=0.0,
             min_depth=self.min_depth,
             max_depth=self.max_depth,
+            backend="heuristic",
         )
 
     @staticmethod
@@ -394,6 +438,7 @@ class DepthEstimator:
             shift=depth_map.shift,
             min_depth=self.min_depth,
             max_depth=self.max_depth,
+            backend=f"{depth_map.backend}+lidar",
         )
 
     def estimate_uncertainty(self, depth_map: DepthMap) -> np.ndarray:

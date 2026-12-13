@@ -265,3 +265,53 @@ class TestMetricCalibration:
             self._map().calibrate_metric_scale(np.array([[0, 0]]), np.array([-1.0]))
         with pytest.raises(ValueError):
             self._map().calibrate_metric_scale(np.array([[0, 0]]), np.array([1.0, 2.0]))
+
+
+class TestPlaceholderLabeling:
+    """The heuristic backend is a placeholder; callers must be able to tell."""
+
+    image = np.random.default_rng(0).integers(0, 255, (48, 64, 3), dtype=np.uint8)
+
+    def test_default_backend_warns_once(self):
+        from pyrobovision.perception import PlaceholderDepthWarning
+
+        estimator = DepthEstimator()
+        with pytest.warns(PlaceholderDepthWarning, match="model='midas'"):
+            estimator.estimate_depth(self.image)
+
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", PlaceholderDepthWarning)
+            estimator.estimate_depth(self.image)  # second call stays quiet
+
+    def test_explicit_heuristic_does_not_warn(self):
+        import warnings
+
+        from pyrobovision import PlaceholderDepthWarning
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", PlaceholderDepthWarning)
+            depth_map = DepthEstimator(model="heuristic").estimate_depth(self.image)
+
+        assert depth_map.backend == "heuristic"
+        assert depth_map.is_placeholder
+
+    def test_backend_survives_resampling_and_lidar_fusion(self):
+        estimator = DepthEstimator(model="heuristic")
+        estimator.set_calibration(fx=50, fy=50, cx=32, cy=24)
+        depth_map = estimator.estimate_depth(self.image)
+
+        assert depth_map.upsample(2).backend == "heuristic"
+        assert depth_map.downsample(2).backend == "heuristic"
+
+        fused = estimator.fuse_with_lidar(depth_map, np.array([[0.0, 0.0, 5.0]]))
+        assert fused.backend == "heuristic+lidar"
+        assert fused.is_placeholder
+
+    def test_caller_built_map_is_unknown_not_placeholder(self):
+        depth_map = DepthMap(
+            data=np.ones((2, 2)), scale=1.0, shift=0.0, min_depth=0.1, max_depth=10.0
+        )
+        assert depth_map.backend == "unknown"
+        assert not depth_map.is_placeholder

@@ -101,6 +101,7 @@ from .perception import (
     LiDARProcessor,
     OccupancyGrid,
     OccupancyGridBuilder,
+    PlaceholderDepthWarning,
     PointCloud,
 )
 
@@ -143,6 +144,7 @@ __all__: Final[list[str]] = [
     "DemonstrationDataset",
     "DepthEstimator",
     "DepthMap",
+    "PlaceholderDepthWarning",
     "FrameDecision",
     "FusionState",
     "GPSData",

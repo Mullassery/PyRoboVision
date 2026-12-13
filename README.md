@@ -53,7 +53,7 @@ PyRoboVision is **NVIDIA-optional**: the tracker, predictor, depth utilities, an
 | Supervision detector adapter | **Available** |
 | Alpamayo adapter + synthetic fixtures | **Available** |
 | MiDaS depth (`[depth]`) | **Optional**, real pretrained model |
-| `DepthEstimator(model="heuristic")` | **Placeholder** — Sobel-edge heuristic, not learned depth |
+| `DepthEstimator(model="heuristic")` | **Placeholder** — Sobel-edge heuristic, not learned depth; maps report `backend="heuristic"`, `is_placeholder=True` |
 | Detector / GPU inference pipeline | **Not included** |
 | SANA-WM integration | **Not shipped** |
 
@@ -67,7 +67,7 @@ PyRoboVision's real, tested core is a multi-object tracker: Kalman-filter state 
 - **Occlusion handling** — every track is predicted each frame; a confirmed track survives up to `max_age` missed frames and re-associates to the same `track_id`.
 - **Trajectory prediction** — `TrajectoryPredictor` with `"cv"` (constant velocity) or `"ca"` (constant acceleration) models and uncertainty.
 - **ByteTrack-style association** — `ByteTrackTracker` keeps low-confidence detections for a second pass, improving continuity through short occlusions without AGPL code.
-- **Depth estimation** — `DepthEstimator(model="heuristic")` (default, no extra deps) or `model="midas"` (real pretrained MiDaS_small via `torch.hub`, optional `[depth]` extra).
+- **Depth estimation** — `DepthEstimator(model="heuristic")` (no extra deps; a placeholder — omitting `model` uses it but emits `PlaceholderDepthWarning`) or `model="midas"` (real pretrained MiDaS_small via `torch.hub`, optional `[depth]` extra).
 - **3D perception utilities** — `Box3DConverter` (2D bbox + depth → 3D), LiDAR point-cloud filtering/clustering, BEV occupancy grids, plus `OccupancyGrid.raycast()` / `line_of_sight()` for sensor line-of-sight checks.
 - **Sensor fusion** — Kalman-based IMU/GPS fusion with covariance (`SensorFusionEngine`).
 - **ONNX export** — thin wrapper around `torch.onnx.export` (optional `[onnx]` extra).
@@ -88,7 +88,7 @@ PyRoboVision's real, tested core is a multi-object tracker: Kalman-filter state 
 - **No foundation-model integration** (CLIP/SAM/Grounding DINO). An earlier version shipped a module that returned hardcoded fake results; it was removed, not fixed.
 - **MiDaS output is relative, not metric** — correctly ordered near/far depth, not meters, unless you calibrate against a known reference.
 - **Not a certified or safety-verified autonomous-driving stack.** `SafetyValidator` is a basic constraint checker.
-- **The default `heuristic` depth backend is a Sobel-edge placeholder, not a learned depth model.**
+- **The default `heuristic` depth backend is a Sobel-edge placeholder, not a learned depth model.** Omitting `model` warns once (`PlaceholderDepthWarning`); check `DepthMap.is_placeholder` downstream.
 - **Alpamayo is not executed in-process.** The adapter consumes outputs; model weights, licensing, and GPU requirements stay upstream.
 
 ## ByteTrack-style two-stage association

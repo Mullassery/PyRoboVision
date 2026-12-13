@@ -8,7 +8,7 @@ from pyrobovision.perception.lidar import LiDARProcessor, PointCloud
 
 class TestV15Integration:
     def test_monocular_depth_to_3d_bbox(self):
-        estimator = DepthEstimator()
+        estimator = DepthEstimator(model="heuristic")
         converter = Box3DConverter()
 
         rgb_image = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
@@ -65,7 +65,7 @@ class TestV15Integration:
         assert len(occupied) >= 2
 
     def test_depth_lidar_fusion(self):
-        estimator = DepthEstimator()
+        estimator = DepthEstimator(model="heuristic")
         estimator.set_calibration(fx=500, fy=500, cx=320, cy=240)
 
         processor = LiDARProcessor()
@@ -80,7 +80,7 @@ class TestV15Integration:
         assert fused.data.shape == depth_map.data.shape
 
     def test_full_3d_perception_pipeline(self):
-        estimator = DepthEstimator()
+        estimator = DepthEstimator(model="heuristic")
         estimator.set_calibration(fx=500, fy=500, cx=320, cy=240)
 
         converter = Box3DConverter()
@@ -155,7 +155,7 @@ class TestV15Integration:
         assert 0 <= iou <= 1
 
     def test_depth_uncertainty_map(self):
-        estimator = DepthEstimator()
+        estimator = DepthEstimator(model="heuristic")
 
         rgb_image = np.random.rand(100, 100, 3).astype(np.float32)
 

@@ -11,6 +11,16 @@ was not retroactively reconstructed into this format — see `git log` and
 
 ## [Unreleased]
 
+### Changed
+- `DepthEstimator()` with no `model` still uses the Sobel-edge `heuristic` placeholder but
+  now emits `PlaceholderDepthWarning` on its first estimate. Pass `model="heuristic"` to
+  acknowledge the placeholder, or `model="midas"` for real inference.
+
+### Added
+- `DepthMap.backend` (`"heuristic"`, `"midas"`, `"<base>+lidar"` after fusion, `"unknown"`
+  for caller-built maps) and `DepthMap.is_placeholder`, carried through `upsample`,
+  `downsample`, `calibrate_metric_scale` and `fuse_with_lidar`.
+
 ## [3.4.0] - 2026-12-07
 
 ### Added (robotics ecosystem)

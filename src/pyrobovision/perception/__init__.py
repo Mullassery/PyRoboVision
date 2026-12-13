@@ -1,4 +1,4 @@
-from .depth import DepthEstimator, DepthMap
+from .depth import DepthEstimator, DepthMap, PlaceholderDepthWarning
 from .bbox_3d import BBox3D, Box3DConverter
 from .occupancy import OccupancyGrid, OccupancyGridBuilder
 from .lidar import LiDARProcessor, PointCloud
@@ -9,6 +9,7 @@ __all__ = [
     "AdaptiveFrameController",
     "DepthEstimator",
     "DepthMap",
+    "PlaceholderDepthWarning",
     "BBox3D",
     "Box3DConverter",
     "FrameDecision",
