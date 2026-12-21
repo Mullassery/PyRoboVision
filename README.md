@@ -2,11 +2,20 @@
 
 **Tracking and trajectory prediction that runs on CPU — with a clean boundary to NVIDIA's Alpamayo stack.** Pure Python (NumPy + SciPy) multi-object tracking, occlusion handling, and motion forecasting for robotics.
 
-[![CI](../PyRoboVision/actions/workflows/tests.yml/badge.svg)](../PyRoboVision/actions/workflows/tests.yml)
-[![PyPI](https://img.shields.io/pypi/v/pyrobovision)](https://pypi.org/project/pyrobovision/)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/pyrobovision?logo=pypi&logoColor=white)](https://pypi.org/project/pyrobovision/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/pyrobovision?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pyrobovision)
+[![Python Versions](https://img.shields.io/pypi/pyversions/pyrobovision?logo=python&logoColor=white)](https://pypi.org/project/pyrobovision/)
+[![License](https://img.shields.io/github/license/Mullassery/PyRoboVision)](https://github.com/Mullassery/PyRoboVision/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyRoboVision/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Mullassery/PyRoboVision/actions/workflows/tests.yml)
 [![NVIDIA](https://img.shields.io/badge/NVIDIA-Alpamayo%20adapter-76B900?logo=nvidia&logoColor=white)](#nvidia-ecosystem)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyRoboVision?style=social)](https://github.com/Mullassery/PyRoboVision/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyRoboVision?style=social)](https://github.com/Mullassery/PyRoboVision/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyRoboVision)](https://github.com/Mullassery/PyRoboVision/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyRoboVision)](https://github.com/Mullassery/PyRoboVision/issues)
+<!-- badges:end -->
 
 > **Why it exists:** most robot stacks need identity persistence and short-horizon motion prediction long before they need another foundation model. PyRoboVision gives you a tested Kalman + Hungarian tracker, a trajectory predictor with uncertainty, and adapters for the models you already run — without dragging PyTorch into your perception core.
 
