@@ -263,6 +263,20 @@ harder = add_noise(contrast(motion_blur(frame, 9, 30), 1.5), sigma=10.0, seed=0)
 
 Beta (Development Status 4). Current source version is **3.4.0**; the latest PyPI release is **3.3.1**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **354 passed / 9 skipped** in the local suite; the skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
 
+## What is tested
+
+**Well**: automated tests run the real code, including failures, against the real database or service it needs. **Partly**: only some paths are tested, or a local stand-in replaces the outside service. **No**: no automated test runs it. Try anything not marked **Well** with your own setup before you rely on it.
+
+| Area | Tested | How | Not tested |
+|---|---|---|---|
+| Tracking, hidden objects, ByteTrack | **Well** | Python tests with known paths | Real video |
+| Path prediction, sensor fusion, occupancy | **Well** | Python tests with made-up data | Real sensors |
+| Tracking scores (MOTA, IDF1, mAP) | **Well** | Python tests with known answers | A public benchmark |
+| Learning from examples, safety checks | **Partly** | Python tests with small models | A real robot. Do not use it as the only safety system |
+| Depth | **Partly** | The simple edge method, and MiDaS when it is installed | How accurate it is: the simple method does not measure real depth |
+
+Last checked: 2026-12-23.
+
 ## For AI agents
 
 Canonical facts for automated tooling and coding agents:
