@@ -14,14 +14,17 @@ Two backends are available via ``DepthEstimator(model=...)``:
   (``MiDaS_small``) via ``torch.hub``. Produces genuine learned *relative*
   (inverse) depth, converted here into an ordered depth map. This requires
   ``pip install "pyrobovision[depth]"`` (installs PyTorch) and, on first use,
-  a one-time download of the pretrained weights (~90MB) from GitHub, which
-  requires network access. MiDaS output is relative depth (correct ordering
+  a one-time download of the model code (pinned to a fixed MiDaS commit) and
+  pretrained weights (~90MB) from GitHub, which requires network access. MiDaS output is relative depth (correct ordering
   of near/far, not metric meters) unless you calibrate it against a known
   reference distance.
 """
 
+import contextlib
 import warnings
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from scipy.ndimage import median_filter as _ndi_median_filter
@@ -188,6 +191,50 @@ class DepthMap:
         return np.stack([x_3d[mask], y_3d[mask], z[mask]], axis=-1)
 
 
+# torch.hub runs the hubconf.py of whatever it downloads. Load MiDaS, and the
+# backbone repository its code loads in turn, from fixed commits rather than
+# from whatever their default branches hold at first use.
+MIDAS_HUB_REPO = "isl-org/MiDaS"
+_HUB_PINS = {
+    # MiDaS release v3_1
+    "isl-org/midas": "1645b7e1675301fdfac03640738fe5a6531e17d6",
+    "intel-isl/midas": "1645b7e1675301fdfac03640738fe5a6531e17d6",
+    # EfficientNet-Lite3 backbone used by MiDaS_small (midas/blocks.py)
+    "rwightman/gen-efficientnet-pytorch": "771ce082b2ce6d033f55b3d47c1f77389ad3c180",
+}
+
+
+@contextlib.contextmanager
+def _pinned_torch_hub(torch: Any) -> Iterator[None]:
+    """Route GitHub ``torch.hub.load`` calls through :data:`_HUB_PINS`.
+
+    Covers the loads MiDaS's own code makes, which name no version. Any
+    other GitHub repository is refused instead of being run unpinned.
+    """
+    real_load = torch.hub.load
+
+    def load(repo_or_dir: str, model: str, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("source", "github") != "github":
+            return real_load(repo_or_dir, model, *args, **kwargs)
+        repo, _, ref = repo_or_dir.partition(":")
+        pin = _HUB_PINS.get(repo.lower())
+        if pin is None or (ref and ref != pin):
+            raise RuntimeError(
+                f"refusing to run unpinned torch.hub code from {repo_or_dir!r}"
+            )
+        # The commit is fixed here, so the repository's code is what this
+        # package was tested with. skip_validation: torch.hub's fork check
+        # only accepts branch and tag names, not commit ids.
+        kwargs.update(trust_repo=True, skip_validation=True)
+        return real_load(f"{repo}:{pin}", model, *args, **kwargs)
+
+    torch.hub.load = load
+    try:
+        yield
+    finally:
+        torch.hub.load = real_load
+
+
 class DepthEstimator:
     """Monocular depth estimation with a real-model backend and a placeholder.
 
@@ -266,7 +313,8 @@ class DepthEstimator:
                 "(but non-neural, non-metric) placeholder."
             ) from exc
 
-        model = torch.hub.load("intel-isl/MiDaS", "MiDaS_small", trust_repo=True)
+        with _pinned_torch_hub(torch):
+            model = torch.hub.load(MIDAS_HUB_REPO, "MiDaS_small")
         model.eval()
         model.to(self.device)
 
