@@ -85,7 +85,6 @@ Documentation = "https://github.com/Mullassery/PyRoboVision#readme"
 "Bug Tracker" = "https://github.com/Mullassery/PyRoboVision/issues"
 Changelog = "https://github.com/Mullassery/PyRoboVision/releases"
 "Source Code" = "https://github.com/Mullassery/PyRoboVision/tree/main"
-Discussions = "https://github.com/Mullassery/PyRoboVision/discussions"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
