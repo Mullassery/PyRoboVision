@@ -38,7 +38,7 @@ class ByteTrackTracker(MOTTracker):
             if self.low_threshold <= d.confidence < self.high_threshold
         ]
 
-        track_boxes = [track.get_bbox() for track in self.tracks]
+        track_boxes = [track.get_predicted_bbox() for track in self.tracks]
         matches, unmatched_tracks, unmatched_high = self.association.associate(
             track_boxes, [d.bbox for d in high]
         )
@@ -48,7 +48,7 @@ class ByteTrackTracker(MOTTracker):
         # Second association: low-confidence detections may recover occluded
         # tracks, but never create a new track on their own.
         remaining_tracks = [self.tracks[i] for i in unmatched_tracks]
-        remaining_boxes = [track.get_bbox() for track in remaining_tracks]
+        remaining_boxes = [track.get_predicted_bbox() for track in remaining_tracks]
         low_matches, _low_unmatched_tracks, _ = self.association.associate(
             remaining_boxes, [d.bbox for d in low]
         )

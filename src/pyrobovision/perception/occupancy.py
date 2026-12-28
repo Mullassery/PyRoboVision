@@ -202,7 +202,11 @@ class OccupancyGridBuilder:
     ):
         self.grid_size = grid_size
         self.resolution = resolution
-        self.origin = origin or np.array([-grid_size[0] / 2, -grid_size[1] / 2])
+        self.origin = (
+            np.array([-grid_size[0] / 2, -grid_size[1] / 2])
+            if origin is None
+            else np.asarray(origin, dtype=float)
+        )
         self.height = height
         self.max_height = max_height
 

@@ -1,15 +1,17 @@
+import copy
+
 import numpy as np
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 from dataclasses import dataclass
 
 
 @dataclass
 class QuantizationConfig:
     enable_quantization: bool = True
-    quantization_type: str = "int8"  # "int8", "int16", "float16"
-    calibration_samples: int = 100
+    quantization_type: str = "int8"  # "int8" or "float16"
+    calibration_samples: int = 100  # at most this many samples are used (static int8 only)
     per_channel: bool = True
-    dynamic: bool = False
+    dynamic: bool = False  # True: quantize Linear/LSTM weights only, no calibration needed
 
 
 class ModelOptimizer:
@@ -68,44 +70,66 @@ class ModelOptimizer:
             raise ImportError("TensorRT export requires: pip install tensorrt")
 
         logger = trt.Logger(trt.Logger.WARNING)
-
-        with trt.Builder(logger) as builder:
+        builder = trt.Builder(logger)
+        if hasattr(builder, "max_batch_size"):  # removed in newer TensorRT, where ONNX shapes decide
             builder.max_batch_size = max_batch_size
 
-            with trt.OnnxParser(builder.create_network(0), logger) as parser:
-                with open(onnx_path, "rb") as f:
-                    if not parser.parse(f.read()):
-                        raise RuntimeError("Failed to parse ONNX model")
+        network = builder.create_network(0)
+        parser = trt.OnnxParser(network, logger)
+        with open(onnx_path, "rb") as f:
+            if not parser.parse(f.read()):
+                raise RuntimeError("Failed to parse ONNX model")
 
-            config = builder.create_builder_config()
-            config.max_workspace_size = 1 << 30  # 1GB
+        config = builder.create_builder_config()
+        config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 1 << 30)  # 1GB
 
-            serialized_engine = builder.build_serialized_network(
-                builder.create_network(0), config
-            )
+        serialized_engine = builder.build_serialized_network(network, config)
+        if serialized_engine is None:
+            raise RuntimeError("TensorRT failed to build an engine from the ONNX model")
 
-            with open(output_path, "wb") as f:
-                f.write(serialized_engine)
+        with open(output_path, "wb") as f:
+            f.write(serialized_engine)
 
-            self.optimization_stats["export_format"] = "tensorrt"
-            self.optimization_stats["export_path"] = output_path
-            self.optimization_stats["success"] = True
+        self.optimization_stats["export_format"] = "tensorrt"
+        self.optimization_stats["export_path"] = output_path
+        self.optimization_stats["success"] = True
 
-            return {
-                "status": "success",
-                "path": output_path,
-                "format": "tensorrt",
-                "max_batch_size": max_batch_size,
-            }
+        return {
+            "status": "success",
+            "path": output_path,
+            "format": "tensorrt",
+            "max_batch_size": max_batch_size,
+        }
+
+    @staticmethod
+    def _serialized_size(model) -> int:
+        import io
+
+        import torch
+
+        buffer = io.BytesIO()
+        torch.save(model.state_dict(), buffer)
+        return buffer.getbuffer().nbytes
 
     def quantize_model(
         self,
         config: QuantizationConfig,
         calibration_data: Optional[np.ndarray] = None,
     ) -> Dict:
+        """Quantize a copy of the model into ``self.quantized_model`` and measure its size.
+
+        ``self.model`` is left unchanged. Static int8 needs ``calibration_data``
+        (one sample per row) and only quantizes layers PyTorch supports in
+        eager mode. The returned sizes are the serialized weights before and
+        after; check accuracy on your own data.
+
+        Raises:
+            ValueError: no model, an unsupported type, or static int8 without calibration data.
+            RuntimeError: this PyTorch build has no int8 backend.
+        """
         try:
             import torch
-            import torch.quantization as quantization
+            import torch.ao.quantization as quantization
         except ImportError:
             raise ImportError("Quantization requires PyTorch: pip install torch")
 
@@ -117,29 +141,57 @@ class ModelOptimizer:
         if not config.enable_quantization:
             return {"status": "skipped", "reason": "Quantization disabled"}
 
-        self.model.eval()
-        self.model.qconfig = quantization.get_default_qconfig(config.quantization_type)
+        original = copy.deepcopy(self.model).eval()
 
-        quantization.prepare(self.model, inplace=True)
+        if config.quantization_type == "float16":
+            quantized = copy.deepcopy(original).half()
+        elif config.quantization_type != "int8":
+            raise ValueError(
+                f"Unsupported quantization_type {config.quantization_type!r}; use 'int8' or 'float16'"
+            )
+        else:
+            engines = torch.backends.quantized.supported_engines
+            engine = next((e for e in ("x86", "fbgemm", "qnnpack") if e in engines), None)
+            if engine is None:
+                raise RuntimeError(f"this PyTorch build has no int8 backend (found {engines})")
+            torch.backends.quantized.engine = engine
 
-        if calibration_data is not None:
-            if isinstance(calibration_data, np.ndarray):
-                calibration_data = torch.from_numpy(calibration_data).float()
+            if config.dynamic:
+                quantized = quantization.quantize_dynamic(
+                    copy.deepcopy(original), {torch.nn.Linear, torch.nn.LSTM}, dtype=torch.qint8
+                )
+            else:
+                if calibration_data is None or len(calibration_data) == 0:
+                    raise ValueError("static int8 quantization needs calibration_data (or set dynamic=True)")
+                samples = torch.as_tensor(np.asarray(calibration_data)).float()[: config.calibration_samples]
 
-            with torch.no_grad():
-                for batch in calibration_data:
-                    self.model(batch)
+                qconfig = quantization.get_default_qconfig(engine)
+                observer = (
+                    quantization.default_per_channel_weight_observer
+                    if config.per_channel
+                    else quantization.default_weight_observer
+                )
+                quantized = quantization.QuantWrapper(copy.deepcopy(original))
+                quantized.qconfig = quantization.QConfig(activation=qconfig.activation, weight=observer)
+                quantization.prepare(quantized, inplace=True)
+                with torch.no_grad():
+                    for i in range(len(samples)):
+                        quantized(samples[i : i + 1])
+                quantization.convert(quantized, inplace=True)
 
-        quantization.convert(self.model, inplace=True)
-        self.quantized_model = self.model
+        self.quantized_model = quantized
 
+        original_bytes = self._serialized_size(original)
+        quantized_bytes = self._serialized_size(quantized)
         self.optimization_stats["quantization_type"] = config.quantization_type
         self.optimization_stats["quantized"] = True
 
         return {
             "status": "success",
             "quantization_type": config.quantization_type,
-            "model_size_reduction": "~4x with int8",
+            "original_size_bytes": original_bytes,
+            "quantized_size_bytes": quantized_bytes,
+            "model_size_reduction": original_bytes / quantized_bytes,
         }
 
     def profile_inference(

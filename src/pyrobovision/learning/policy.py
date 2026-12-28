@@ -41,7 +41,8 @@ class PolicyNetwork:
         layer_sizes = [self.obs_dim] + self.hidden_sizes
 
         for i in range(len(layer_sizes) - 1):
-            w = np.random.randn(layer_sizes[i], layer_sizes[i + 1]) * 0.01
+            # He initialization: keeps the signal and gradient scale through ReLU layers.
+            w = np.random.randn(layer_sizes[i], layer_sizes[i + 1]) * np.sqrt(2.0 / layer_sizes[i])
             b = np.zeros((1, layer_sizes[i + 1]))
 
             self.policy_weights.append(w)
@@ -95,25 +96,26 @@ class PolicyNetwork:
 
         mu, std = self.forward_policy(observation)
 
-        if deterministic:
-            action = mu[0]
-            log_prob = -0.5 * np.sum(np.log(std ** 2))
-        else:
-            action = mu[0] + np.random.randn(self.action_dim) * std
-            log_prob = -0.5 * np.sum(np.log(std ** 2) + ((action - mu[0]) ** 2) / (std ** 2))
+        action = mu[0].copy()
+        if not deterministic:
+            action += np.random.randn(self.action_dim) * std
 
-        return action, float(log_prob)
+        return action, float(self.compute_log_probs(action[None], mu, std)[0])
 
     def compute_log_probs(self, actions: np.ndarray, mu: np.ndarray, std: np.ndarray) -> np.ndarray:
-        log_probs = -0.5 * np.sum(np.log(std ** 2) + ((actions - mu) ** 2) / (std ** 2), axis=1)
-        return log_probs
+        """Log density of ``actions`` under the diagonal Gaussian policy."""
+        return -0.5 * np.sum(
+            np.log(2 * np.pi * std ** 2) + ((actions - mu) ** 2) / (std ** 2), axis=1
+        )
 
     def update_std(self, new_std: np.ndarray) -> None:
-        self.action_std = new_std
-        self.action_log_std = np.log(new_std)
+        self.action_std = np.asarray(new_std, dtype=float)
+        self.action_log_std = np.log(self.action_std)
 
 
 class PolicyOptimizer:
+    """PPO: clipped policy objective, value regression and entropy bonus, with Adam."""
+
     def __init__(
         self,
         policy: PolicyNetwork,
@@ -121,7 +123,11 @@ class PolicyOptimizer:
         entropy_coef: float = 0.01,
         value_loss_coef: float = 0.5,
         max_grad_norm: float = 0.5,
+        clip_ratio: float = 0.2,
     ):
+        self.clip_ratio = clip_ratio
+        self._adam_step = 0
+        self._adam_moments: List[Tuple[np.ndarray, np.ndarray]] = []
         self.policy = policy
         self.learning_rate = learning_rate
         self.entropy_coef = entropy_coef
@@ -136,13 +142,21 @@ class PolicyOptimizer:
         values: np.ndarray,
         gamma: float = 0.99,
         lambda_: float = 0.95,
+        dones: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, np.ndarray]:
+        """Generalized advantage estimates and returns for consecutive steps.
+
+        ``dones[t]`` true ends an episode at step ``t``: nothing is carried
+        back over it. The last step is always treated as an episode end.
+        """
+        rewards, values = np.asarray(rewards, dtype=float), np.asarray(values, dtype=float)
         advantages = np.zeros_like(rewards)
-        advantage = 0
+        advantage = 0.0
 
         for t in reversed(range(len(rewards))):
-            if t == len(rewards) - 1:
-                next_value = 0
+            if t == len(rewards) - 1 or (dones is not None and dones[t]):
+                next_value = 0.0
+                advantage = 0.0
             else:
                 next_value = values[t + 1]
 
@@ -155,6 +169,76 @@ class PolicyOptimizer:
 
         return advantages, returns
 
+    @staticmethod
+    def _forward(weights, biases, x):
+        activations = [x]
+        for w, b in zip(weights[:-1], biases[:-1]):
+            activations.append(np.maximum(0, activations[-1] @ w + b))
+        return activations[-1] @ weights[-1] + biases[-1], activations
+
+    @staticmethod
+    def _backward(weights, activations, delta) -> Tuple[List[np.ndarray], List[np.ndarray]]:
+        w_grads, b_grads = [], []
+        for i in range(len(weights) - 1, -1, -1):
+            w_grads.insert(0, activations[i].T @ delta)
+            b_grads.insert(0, np.sum(delta, axis=0, keepdims=True))
+            if i > 0:
+                delta = (delta @ weights[i].T) * (activations[i] > 0)
+        return w_grads, b_grads
+
+    def _losses_and_gradients(self, observations, actions, old_log_probs, advantages, returns, weights):
+        policy = self.policy
+        std = policy.action_std
+        mu, policy_acts = self._forward(policy.policy_weights, policy.policy_biases, observations)
+        log_probs = policy.compute_log_probs(actions, mu, std)
+
+        ratio = np.exp(np.clip(log_probs - old_log_probs, -20, 20))
+        unclipped = ratio * advantages
+        clipped = np.clip(ratio, 1 - self.clip_ratio, 1 + self.clip_ratio) * advantages
+        policy_loss = -float(np.sum(weights * np.minimum(unclipped, clipped)))
+        entropy = float(np.sum(np.log(std) + 0.5 * np.log(2 * np.pi * np.e)))
+
+        # d(policy_loss)/d(log_prob); samples past the clip have no gradient.
+        d_log_prob = -weights * unclipped * (unclipped <= clipped)
+        error = (actions - mu) / std
+        w_grads, b_grads = self._backward(
+            policy.policy_weights, policy_acts, d_log_prob[:, None] * error / std
+        )
+        log_std_grad = np.sum(d_log_prob[:, None] * (error**2 - 1), axis=0) - self.entropy_coef
+        params = policy.policy_weights + policy.policy_biases + [policy.action_log_std]
+        grads = w_grads + b_grads + [log_std_grad]
+
+        value_loss = 0.0
+        if policy.use_value_head:
+            predicted, value_acts = self._forward(policy.value_weights, policy.value_biases, observations)
+            residual = predicted[:, 0] - returns
+            value_loss = float(np.sum(weights * residual**2))
+            delta = (self.value_loss_coef * 2 * weights * residual)[:, None]
+            vw_grads, vb_grads = self._backward(policy.value_weights, value_acts, delta)
+            params += policy.value_weights + policy.value_biases
+            grads += vw_grads + vb_grads
+
+        return policy_loss, value_loss, entropy, params, grads
+
+    def _apply(self, params: List[np.ndarray], grads: List[np.ndarray]) -> float:
+        """Clip the global gradient norm, take one Adam step in place, return the raw norm."""
+        norm = float(np.sqrt(sum(np.sum(g**2) for g in grads)))
+        scale = min(1.0, self.max_grad_norm / (norm + 1e-12))
+        if not self._adam_moments:
+            self._adam_moments = [(np.zeros_like(p), np.zeros_like(p)) for p in params]
+        self._adam_step += 1
+        for param, grad, (m, v) in zip(params, grads, self._adam_moments):
+            grad = grad * scale
+            m *= 0.9
+            m += 0.1 * grad
+            v *= 0.999
+            v += 0.001 * grad**2
+            m_hat = m / (1 - 0.9**self._adam_step)
+            v_hat = v / (1 - 0.999**self._adam_step)
+            param -= self.learning_rate * m_hat / (np.sqrt(v_hat) + 1e-8)
+        self.policy.action_std = np.exp(self.policy.action_log_std)
+        return norm
+
     def update(
         self,
         observations: np.ndarray,
@@ -163,47 +247,49 @@ class PolicyOptimizer:
         values: np.ndarray,
         masks: np.ndarray,
         num_epochs: int = 3,
+        dones: Optional[np.ndarray] = None,
+        old_log_probs: Optional[np.ndarray] = None,
     ) -> Dict:
-        advantages, returns = self.compute_gae(rewards, values.flatten())
+        """Train the policy (and value head) on one rollout of consecutive steps.
 
-        advantages = (advantages - np.mean(advantages)) / (np.std(advantages) + 1e-8)
+        Args:
+            masks: per-step weight, shape (N,) or (N, 1); 0 leaves a step out.
+            dones: true where an episode ended.
+            old_log_probs: log-probabilities when the actions were sampled;
+                default: the current policy, i.e. it collected this rollout.
 
-        total_policy_loss = 0.0
-        total_value_loss = 0.0
-        total_entropy = 0.0
+        Returns:
+            Losses averaged over the epochs, each measured before its step.
+        """
+        observations = np.asarray(observations, dtype=float)
+        actions = np.asarray(actions, dtype=float)
+        weights = np.asarray(masks, dtype=float).reshape(len(observations), -1)[:, 0]
+        if weights.sum() <= 0:
+            raise ValueError("masks leave no step to train on")
 
-        for epoch in range(num_epochs):
+        advantages, returns = self.compute_gae(rewards, np.asarray(values).flatten(), dones=dones)
+        used = weights > 0
+        advantages = (advantages - np.mean(advantages[used])) / (np.std(advantages[used]) + 1e-8)
+        weights = weights / weights.sum()
+
+        if old_log_probs is None:
             mu, std = self.policy.forward_policy(observations)
-            log_probs = self.policy.compute_log_probs(actions, mu, std)
+            old_log_probs = self.policy.compute_log_probs(actions, mu, std)
 
-            ratio = np.exp(log_probs)
+        history = []
+        for _ in range(num_epochs):
+            policy_loss, value_loss, entropy, params, grads = self._losses_and_gradients(
+                observations, actions, np.asarray(old_log_probs), advantages, returns, weights
+            )
+            history.append((policy_loss, value_loss, entropy, self._apply(params, grads)))
 
-            policy_loss = -np.mean(log_probs * advantages * masks[:, 0])
-
-            entropy = -np.mean(log_probs)
-
-            if self.policy.use_value_head:
-                predicted_values = self.policy.forward_value(observations)
-                value_loss = np.mean((predicted_values - returns.reshape(-1, 1)) ** 2)
-
-                loss = policy_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy
-            else:
-                loss = policy_loss - self.entropy_coef * entropy
-                value_loss = 0.0
-
-            total_policy_loss += policy_loss
-            total_value_loss += value_loss
-            total_entropy += entropy
-
-        avg_policy_loss = total_policy_loss / num_epochs
-        avg_value_loss = total_value_loss / num_epochs
-        avg_entropy = total_entropy / num_epochs
-
+        policy_loss, value_loss, entropy, grad_norm = (float(v) for v in np.mean(history, axis=0))
         update_info = {
-            "policy_loss": float(avg_policy_loss),
-            "value_loss": float(avg_value_loss),
-            "entropy": float(avg_entropy),
-            "total_loss": float(avg_policy_loss + avg_value_loss),
+            "policy_loss": policy_loss,
+            "value_loss": value_loss,
+            "entropy": entropy,
+            "total_loss": policy_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy,
+            "grad_norm": grad_norm,
             "learning_rate": self.learning_rate,
         }
 

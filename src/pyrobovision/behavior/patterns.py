@@ -5,6 +5,12 @@ import numpy as np
 
 
 class MotionPattern(Enum):
+    """Single-track patterns come from ``BehaviorAnalyzer.classify_motion_pattern``.
+
+    ``COLLISION_COURSE``, ``MERGING`` and ``DIVERGING`` describe pairs of tracks
+    and are not produced by it; use ``BehaviorAnalyzer.is_collision_course``.
+    """
+
     STOPPED = "stopped"
     TURNING = "turning"
     ACCELERATING = "accelerating"
@@ -17,6 +23,8 @@ class MotionPattern(Enum):
 
 
 class BehaviorPattern(Enum):
+    """``ERRATIC_MOTION`` is reserved: no classifier in this package produces it."""
+
     STATIONARY = "stationary"
     LINEAR_MOTION = "linear_motion"
     CURVED_MOTION = "curved_motion"
@@ -37,49 +45,60 @@ class MotionClassification:
     angular_velocity: float
 
 
+_EMPTY_FEATURES = {
+    "velocity_magnitude": 0.0,
+    "angular_velocity": 0.0,
+    "acceleration_magnitude": 0.0,
+    "longitudinal_acceleration": 0.0,
+    "speed_variance": 0.0,
+    "direction_variance": 0.0,
+    "heading_change": 0.0,
+    "peak_heading_deviation": 0.0,
+    "lateral_offset": 0.0,
+}
+
+
 def extract_motion_features(positions: np.ndarray, velocities: np.ndarray, accelerations: np.ndarray) -> dict:
+    """Motion features over a window of 2-D positions, velocities and accelerations.
+
+    ``acceleration_magnitude`` is a norm, so it is never negative;
+    ``longitudinal_acceleration`` is signed along the current velocity
+    (negative = braking). Headings are unwrapped, so crossing +/-pi is not
+    seen as a turn. ``lateral_offset`` is the signed sideways displacement
+    (left positive) from the line of the window's first heading.
+    """
+    features = dict(_EMPTY_FEATURES)
     if len(positions) == 0:
-        return {
-            "velocity_magnitude": 0.0,
-            "angular_velocity": 0.0,
-            "acceleration_magnitude": 0.0,
-            "speed_variance": 0.0,
-            "direction_variance": 0.0,
-            "heading_change": 0.0,
-        }
+        return features
 
-    velocity_magnitude = np.linalg.norm(velocities[-1]) if len(velocities) > 0 else 0.0
-    velocity_magnitudes = np.array([np.linalg.norm(v) for v in velocities]) if len(velocities) > 0 else np.array([])
+    positions = np.asarray(positions, dtype=float)
+    velocities = np.asarray(velocities, dtype=float)
+    accelerations = np.asarray(accelerations, dtype=float)
 
-    if len(positions) > 1 and len(velocities) > 1:
-        velocity_mags = np.array([np.linalg.norm(v) for v in velocities])
-        if np.all(velocity_mags > 1e-6):
-            directions = np.array([v / np.linalg.norm(v) for v in velocities])
-            if len(directions) > 1:
-                angular_velocity = np.mean(np.arccos(np.clip(np.dot(directions[:-1], directions[1:].T).diagonal(), -1, 1)))
-            else:
-                angular_velocity = 0.0
-        else:
-            angular_velocity = 0.0
-    else:
-        angular_velocity = 0.0
+    speeds = np.linalg.norm(velocities, axis=1) if len(velocities) else np.array([])
+    if len(speeds):
+        features["velocity_magnitude"] = float(speeds[-1])
+    if len(speeds) > 1:
+        features["speed_variance"] = float(np.var(speeds))
 
-    acceleration_magnitude = np.linalg.norm(accelerations[-1]) if len(accelerations) > 0 else 0.0
+    if len(accelerations):
+        features["acceleration_magnitude"] = float(np.linalg.norm(accelerations[-1]))
+        if len(speeds) and speeds[-1] > 1e-6:
+            features["longitudinal_acceleration"] = float(
+                accelerations[-1] @ velocities[-1] / speeds[-1]
+            )
 
-    speed_variance = float(np.var(velocity_magnitudes)) if len(velocity_magnitudes) > 1 else 0.0
-    direction_variance = float(np.var([np.arctan2(v[1], v[0]) for v in velocities])) if len(velocities) > 1 else 0.0
+    # A heading only exists while the object moves.
+    moving = velocities[speeds > 1e-6] if len(speeds) else velocities
+    if len(moving) > 1:
+        headings = np.unwrap(np.arctan2(moving[:, 1], moving[:, 0]))
+        features["angular_velocity"] = float(np.mean(np.abs(np.diff(headings))))
+        features["direction_variance"] = float(np.var(headings))
+        features["heading_change"] = float(abs(headings[-1] - headings[0]))
+        features["peak_heading_deviation"] = float(np.max(np.abs(headings - headings[0])))
+        dx, dy = positions[-1, :2] - positions[0, :2]
+        features["lateral_offset"] = float(
+            dy * np.cos(headings[0]) - dx * np.sin(headings[0])
+        )
 
-    heading_change = 0.0
-    if len(positions) > 1:
-        direction_start = np.arctan2(velocities[0, 1], velocities[0, 0])
-        direction_end = np.arctan2(velocities[-1, 1], velocities[-1, 0])
-        heading_change = abs(direction_end - direction_start)
-
-    return {
-        "velocity_magnitude": float(velocity_magnitude),
-        "angular_velocity": float(angular_velocity),
-        "acceleration_magnitude": float(acceleration_magnitude),
-        "speed_variance": float(speed_variance),
-        "direction_variance": float(direction_variance),
-        "heading_change": float(heading_change),
-    }
+    return features

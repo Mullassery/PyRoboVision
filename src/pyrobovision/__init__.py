@@ -71,6 +71,7 @@ from .integrations.supervision_adapter import (
     detections_from_supervision,
     tracks_to_supervision,
 )
+from .integrations.roboframes_dataset import GroundTruthDataset
 from .integrations.studio_tracks import TracksExport
 from .intent import (
     Intent,
@@ -114,6 +115,7 @@ from .prediction import (
 )
 from .tracking import (
     ByteTrackTracker,
+    Detection,
     KalmanFilter,
     MOTTracker,
     ObjectAssociation,
@@ -144,10 +146,12 @@ __all__: Final[list[str]] = [
     "DemonstrationDataset",
     "DepthEstimator",
     "DepthMap",
+    "Detection",
     "PlaceholderDepthWarning",
     "FrameDecision",
     "FusionState",
     "GPSData",
+    "GroundTruthDataset",
     "IMUData",
     # Learning
     "ImitationLearner",
