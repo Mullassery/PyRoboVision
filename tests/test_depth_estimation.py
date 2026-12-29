@@ -315,3 +315,71 @@ class TestPlaceholderLabeling:
         )
         assert depth_map.backend == "unknown"
         assert not depth_map.is_placeholder
+
+
+class _FakeHub:
+    """Stands in for ``torch.hub``: records loads and, like MiDaS's own
+    hubconf, makes a nested load of its backbone with no version."""
+
+    def __init__(self, nested_repo="rwightman/gen-efficientnet-pytorch"):
+        self.calls = []
+        self.nested_repo = nested_repo
+
+    def load(self, repo_or_dir, model, *args, **kwargs):
+        self.calls.append((repo_or_dir, model, kwargs))
+        if model == "MiDaS_small":
+            self._torch.hub.load(self.nested_repo, "tf_efficientnet_lite3", pretrained=False)
+            return _FakeModel()
+        return object()
+
+
+class _FakeModel:
+    def eval(self):
+        return self
+
+    def to(self, device):
+        return self
+
+
+def _fake_torch(monkeypatch, hub):
+    import sys
+    import types
+
+    torch = types.ModuleType("torch")
+    torch.hub = hub
+    hub._torch = torch
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    return torch
+
+
+class TestMidasIsLoadedFromPinnedCode:
+    def test_midas_and_its_backbone_load_from_fixed_commits(self, monkeypatch):
+        from pyrobovision.perception import depth
+
+        hub = _FakeHub()
+        torch = _fake_torch(monkeypatch, hub)
+        DepthEstimator(model="midas")._load_midas()
+
+        (midas, midas_model, midas_kw), (backbone, _, backbone_kw) = hub.calls
+        assert midas == "isl-org/MiDaS:" + depth._HUB_PINS["isl-org/midas"]
+        assert midas_model == "MiDaS_small"
+        assert backbone == (
+            "rwightman/gen-efficientnet-pytorch:"
+            + depth._HUB_PINS["rwightman/gen-efficientnet-pytorch"]
+        )
+        for kw in (midas_kw, backbone_kw):
+            assert kw["trust_repo"] is True and kw["skip_validation"] is True
+        # The wrapper is removed again afterwards.
+        assert torch.hub.load == hub.load
+
+    def test_an_unpinned_nested_repository_is_refused(self, monkeypatch):
+        hub = _FakeHub(nested_repo="someone/else")
+        _fake_torch(monkeypatch, hub)
+        with pytest.raises(RuntimeError, match="unpinned"):
+            DepthEstimator(model="midas")._load_midas()
+
+    def test_a_different_ref_is_refused(self, monkeypatch):
+        hub = _FakeHub(nested_repo="rwightman/gen-efficientnet-pytorch:master")
+        _fake_torch(monkeypatch, hub)
+        with pytest.raises(RuntimeError, match="unpinned"):
+            DepthEstimator(model="midas")._load_midas()
