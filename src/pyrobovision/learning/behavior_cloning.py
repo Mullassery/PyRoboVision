@@ -6,6 +6,13 @@ from collections.abc import Callable
 
 @dataclass
 class BCLoss:
+    """Losses of one training step.
+
+    ``total_loss`` is what training minimizes, the mean squared error.
+    ``kl_divergence`` is a diagnostic only: how differently predictions and
+    targets spread their absolute magnitude over the action dimensions.
+    """
+
     mse_loss: float
     kl_divergence: float
     total_loss: float
@@ -25,6 +32,9 @@ class BehaviorCloningModel:
         use_dropout: bool = False,
         dropout_rate: float = 0.1,
     ):
+        """Dropout applies to training steps only, never to predict/evaluate."""
+        if not 0.0 <= dropout_rate < 1.0:
+            raise ValueError("dropout_rate must be in [0, 1)")
         self.obs_dim = obs_dim
         self.action_dim = action_dim
         self.hidden_sizes = hidden_sizes or [256, 256]
@@ -43,15 +53,17 @@ class BehaviorCloningModel:
         layer_sizes = [self.obs_dim] + self.hidden_sizes + [self.action_dim]
 
         for i in range(len(layer_sizes) - 1):
-            w = np.random.randn(layer_sizes[i], layer_sizes[i + 1]) * 0.01
+            # He initialization: keeps the signal and gradient scale through ReLU layers.
+            w = np.random.randn(layer_sizes[i], layer_sizes[i + 1]) * np.sqrt(2.0 / layer_sizes[i])
             b = np.zeros((1, layer_sizes[i + 1]))
 
             self.weights.append(w)
             self.biases.append(b)
 
-    def forward(self, observations: np.ndarray) -> Tuple[np.ndarray, Dict]:
+    def forward(self, observations: np.ndarray, training: bool = False) -> Tuple[np.ndarray, Dict]:
         activations = [observations]
         z_values = []
+        masks = []
 
         for i in range(len(self.weights) - 1):
             z = activations[-1] @ self.weights[i] + self.biases[i]
@@ -59,10 +71,12 @@ class BehaviorCloningModel:
 
             a = np.maximum(0, z)
 
-            if self.use_dropout:
+            mask = None
+            if self.use_dropout and training:
                 mask = np.random.binomial(1, 1 - self.dropout_rate, a.shape) / (1 - self.dropout_rate)
                 a = a * mask
 
+            masks.append(mask)
             activations.append(a)
 
         z_output = activations[-1] @ self.weights[-1] + self.biases[-1]
@@ -74,18 +88,18 @@ class BehaviorCloningModel:
         cache = {
             "activations": activations,
             "z_values": z_values,
+            "masks": masks,
         }
 
         return output, cache
 
     def backward(self, observations: np.ndarray, actions: np.ndarray, cache: Dict) -> Tuple[List[np.ndarray], List[np.ndarray]]:
-        batch_size = observations.shape[0]
-
         predictions = cache["activations"][-1]
         activations = cache["activations"]
         z_values = cache["z_values"]
 
-        dL_doutput = (predictions - actions) / batch_size
+        # Gradient of mean((predictions - actions) ** 2).
+        dL_doutput = 2.0 * (predictions - actions) / predictions.size
 
         weight_gradients = []
         bias_gradients = []
@@ -100,6 +114,8 @@ class BehaviorCloningModel:
 
             if i > 0:
                 delta = (delta @ self.weights[i].T) * (z_values[i - 1] > 0)
+                if cache["masks"][i - 1] is not None:
+                    delta = delta * cache["masks"][i - 1]
 
         return weight_gradients, bias_gradients
 
@@ -107,14 +123,22 @@ class BehaviorCloningModel:
         self,
         observations: np.ndarray,
         actions: np.ndarray,
+        max_grad_norm: Optional[float] = None,
     ) -> BCLoss:
-        predictions, cache = self.forward(observations)
+        """One gradient step; ``max_grad_norm`` clips the global gradient norm."""
+        predictions, cache = self.forward(observations, training=True)
 
         mse_loss = float(np.mean((predictions - actions) ** 2))
         kl_div = float(self._compute_kl_divergence(predictions, actions))
-        total_loss = mse_loss + 0.1 * kl_div
+        total_loss = mse_loss
 
         w_gradients, b_gradients = self.backward(observations, actions, cache)
+
+        if max_grad_norm is not None:
+            norm = float(np.sqrt(sum(np.sum(g**2) for g in w_gradients + b_gradients)))
+            if norm > max_grad_norm:
+                w_gradients = [g * max_grad_norm / norm for g in w_gradients]
+                b_gradients = [g * max_grad_norm / norm for g in b_gradients]
 
         for i in range(len(self.weights)):
             self.weights[i] -= self.learning_rate * w_gradients[i]
@@ -165,9 +189,9 @@ class BehaviorCloningModel:
         target_probs = np.abs(targets) + epsilon
         target_probs /= np.sum(target_probs, axis=1, keepdims=True)
 
-        kl_div = np.sum(target_probs * (np.log(target_probs + epsilon) - np.log(pred_probs + epsilon)))
+        per_sample = np.sum(target_probs * (np.log(target_probs) - np.log(pred_probs)), axis=1)
 
-        return float(kl_div)
+        return float(np.mean(per_sample))
 
     def get_training_statistics(self) -> Dict:
         if not self.training_history:
@@ -182,7 +206,8 @@ class BehaviorCloningModel:
             "min_loss": float(np.min(losses)),
             "max_loss": float(np.max(losses)),
             "avg_mse": float(np.mean(mse_losses)),
-            "loss_trend": "decreasing" if losses[-1] < losses[0] else "increasing",
+            "loss_trend": "decreasing" if losses[-1] < losses[0]
+            else "increasing" if losses[-1] > losses[0] else "flat",
         }
 
     def reset_history(self) -> None:

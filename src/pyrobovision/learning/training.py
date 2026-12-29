@@ -1,11 +1,25 @@
+import copy
+
 import numpy as np
 from typing import Dict, List, Optional, Tuple
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
+
+from .policy import PolicyNetwork, PolicyOptimizer
+from .safety import SafetyValidator
 
 
 @dataclass
 class TrainingConfig:
+    """Settings for ``Trainer`` (behavior cloning) and ``policy_optimizer`` (PPO).
+
+    ``use_data_augmentation`` adds Gaussian noise to each training batch's
+    observations: ``augmentation_noise`` times that feature's spread in the
+    batch. ``use_safety_constraints`` limits the demonstrated actions with the
+    ``SafetyValidator`` given to ``Trainer``; without one there is nothing to
+    apply. The entropy and value coefficients only affect ``policy_optimizer``.
+    """
+
     obs_dim: int
     action_dim: int
     batch_size: int = 32
@@ -17,25 +31,25 @@ class TrainingConfig:
     entropy_coefficient: float = 0.01
     value_loss_coefficient: float = 0.5
     max_gradient_norm: float = 0.5
-    checkpoint_interval: int = 10
+    checkpoint_interval: int = 10  # epochs between progress lines and saved copies of the model
+    augmentation_noise: float = 0.01
 
     def __post_init__(self):
         if self.hidden_sizes is None:
             self.hidden_sizes = [256, 256]
 
     def to_dict(self) -> Dict:
-        return {
-            "obs_dim": self.obs_dim,
-            "action_dim": self.action_dim,
-            "batch_size": self.batch_size,
-            "num_epochs": self.num_epochs,
-            "learning_rate": self.learning_rate,
-            "hidden_sizes": self.hidden_sizes,
-            "use_data_augmentation": self.use_data_augmentation,
-            "use_safety_constraints": self.use_safety_constraints,
-            "entropy_coefficient": self.entropy_coefficient,
-            "value_loss_coefficient": self.value_loss_coefficient,
-        }
+        return asdict(self)
+
+    def policy_optimizer(self, policy: PolicyNetwork) -> PolicyOptimizer:
+        """A ``PolicyOptimizer`` with this config's learning rate, coefficients and clipping."""
+        return PolicyOptimizer(
+            policy,
+            learning_rate=self.learning_rate,
+            entropy_coef=self.entropy_coefficient,
+            value_loss_coef=self.value_loss_coefficient,
+            max_grad_norm=self.max_gradient_norm,
+        )
 
     def save(self, path: str) -> None:
         with open(path, "w") as f:
@@ -49,12 +63,14 @@ class TrainingConfig:
 
 
 class Trainer:
-    def __init__(self, config: TrainingConfig):
+    def __init__(self, config: TrainingConfig, safety_validator: Optional[SafetyValidator] = None):
         self.config = config
+        self.safety_validator = safety_validator
         self.training_log = []
         self.validation_log = []
         self.best_loss = float("inf")
         self.best_epoch = 0
+        self.checkpoints: Dict[int, object] = {}
 
     def train_epoch(
         self,
@@ -63,31 +79,46 @@ class Trainer:
         train_actions: np.ndarray,
         epoch: int,
     ) -> Dict:
-        num_batches = len(train_observations) // self.config.batch_size
+        """One pass over all samples, in order; the last batch may be smaller."""
+        num_samples = len(train_observations)
+        if num_samples == 0:
+            raise ValueError("no training samples")
 
+        corrected = 0
         epoch_loss = 0.0
         epoch_mse = 0.0
 
-        for batch_idx in range(num_batches):
-            start_idx = batch_idx * self.config.batch_size
+        for start_idx in range(0, num_samples, self.config.batch_size):
             end_idx = start_idx + self.config.batch_size
 
             batch_obs = train_observations[start_idx:end_idx]
             batch_actions = train_actions[start_idx:end_idx]
 
-            loss_obj = model.train_step(batch_obs, batch_actions)
+            if self.config.use_safety_constraints and self.safety_validator is not None:
+                limited = np.array([self.safety_validator.limit_action(a) for a in batch_actions])
+                corrected += int(np.sum(np.any(limited != batch_actions, axis=1)))
+                batch_actions = limited
 
-            epoch_loss += loss_obj.total_loss
-            epoch_mse += loss_obj.mse_loss
+            if self.config.use_data_augmentation:
+                scale = self.config.augmentation_noise * np.std(batch_obs, axis=0)
+                batch_obs = batch_obs + np.random.randn(*batch_obs.shape) * scale
 
-        avg_loss = epoch_loss / num_batches
-        avg_mse = epoch_mse / num_batches
+            loss_obj = model.train_step(
+                batch_obs, batch_actions, max_grad_norm=self.config.max_gradient_norm
+            )
+
+            epoch_loss += loss_obj.total_loss * len(batch_obs)
+            epoch_mse += loss_obj.mse_loss * len(batch_obs)
+
+        avg_loss = epoch_loss / num_samples
+        avg_mse = epoch_mse / num_samples
 
         log_entry = {
             "epoch": epoch,
             "train_loss": avg_loss,
             "train_mse": avg_mse,
-            "learning_rate": self.config.learning_rate,
+            "learning_rate": loss_obj.learning_rate,
+            "actions_corrected": corrected,
         }
 
         self.training_log.append(log_entry)
@@ -103,7 +134,7 @@ class Trainer:
     ) -> Dict:
         mse_loss, kl_div = model.evaluate(val_observations, val_actions)
 
-        total_loss = mse_loss + 0.1 * kl_div
+        total_loss = mse_loss
 
         log_entry = {
             "epoch": epoch,
@@ -129,11 +160,19 @@ class Trainer:
         val_actions: Optional[np.ndarray] = None,
         early_stopping_patience: int = 10,
     ) -> Dict:
+        """Train for ``num_epochs``, stopping early if validation stops improving.
+
+        ``best_loss``/``best_epoch`` are the best validation loss, or the best
+        training loss when there is no validation data. Copies of the model at
+        every ``checkpoint_interval`` are kept in ``self.checkpoints``.
+        """
+        epochs_trained = 0
         patience_counter = 0
         best_val_loss = float("inf")
 
         for epoch in range(self.config.num_epochs):
             train_log = self.train_epoch(model, train_observations, train_actions, epoch)
+            epochs_trained = epoch + 1
 
             if val_observations is not None and val_actions is not None:
                 val_log = self.validate(model, val_observations, val_actions, epoch)
@@ -148,11 +187,16 @@ class Trainer:
                     print(f"Early stopping at epoch {epoch}")
                     break
 
+            elif train_log["train_loss"] < self.best_loss:
+                self.best_loss = train_log["train_loss"]
+                self.best_epoch = epoch
+
             if (epoch + 1) % self.config.checkpoint_interval == 0:
+                self.checkpoints[epoch] = copy.deepcopy(model)
                 print(f"Epoch {epoch + 1}: {train_log}")
 
         return {
-            "num_epochs_trained": epoch + 1,
+            "num_epochs_trained": epochs_trained,
             "best_loss": self.best_loss,
             "best_epoch": self.best_epoch,
             "training_history": self.training_log,

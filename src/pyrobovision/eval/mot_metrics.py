@@ -10,7 +10,8 @@ visible. (PyRoboFrames stores "not visible" as NaN rows in its
 ``annotations.gt.*`` columns, so its arrays can be passed in directly.)
 
 Returned metrics: ``precision``, ``recall``, ``id_switches``,
-``mostly_tracked_ratio``, ``fragmentations``, ``mean_center_error_px``.
+``mostly_tracked_ratio``, ``fragmentations``, ``mean_center_error_px``,
+``mota``, ``idf1``.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
 __all__ = ["Tracklet", "iou_matrix", "greedy_match", "evaluate"]
 
@@ -91,11 +93,31 @@ def _center(bbox: np.ndarray) -> np.ndarray:
     return np.array([(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2])
 
 
+def _idf1(gt_map: Dict, pred_by_id: Dict, iou_threshold: float) -> Optional[float]:
+    """ID F1: 2*IDTP / (GT boxes + predicted boxes), identities matched one to one."""
+    gts = [{f: b for f, b in frames.items() if b is not None} for frames in gt_map.values()]
+    preds = list(pred_by_id.values())
+    n_gt, n_pred = sum(map(len, gts)), sum(map(len, preds))
+    if n_gt == 0:
+        return None
+    if n_pred == 0:
+        return 0.0
+    shared = np.zeros((len(gts), len(preds)))
+    for i, gt in enumerate(gts):
+        for j, pred in enumerate(preds):
+            common = gt.keys() & pred.keys()
+            shared[i, j] = sum(
+                iou_matrix([gt[f]], [pred[f]])[0, 0] >= iou_threshold for f in common
+            )
+    rows, cols = linear_sum_assignment(-shared)
+    return float(2 * shared[rows, cols].sum() / (n_gt + n_pred))
+
+
 def evaluate(
     gt_tracklets: Sequence[Tracklet],
     pred_tracklets: Sequence[Tracklet],
     iou_threshold: float = _IOU_THRESHOLD,
-) -> Dict[str, float]:
+) -> Dict[str, Optional[float]]:
     """Evaluate predicted tracklets against ground truth (SORT conventions).
 
     Args:
@@ -108,7 +130,11 @@ def evaluate(
         ``precision`` (TP/(TP+FP)), ``recall`` (TP/(TP+FN)), ``id_switches``,
         ``mostly_tracked_ratio`` (share of GT tracks with ≥80% matched frames),
         ``fragmentations`` (matched→unmatched→matched transitions),
-        ``mean_center_error_px`` (mean matched-frame center distance).
+        ``mean_center_error_px`` (mean matched-frame center distance, None
+        when nothing matched), ``mota`` (1 - (FN+FP+switches)/GT boxes) and
+        ``idf1`` (F1 of the best one-to-one identity assignment); both are
+        None without GT boxes. Predictions in frames without GT are false
+        positives.
     """
     gt_map = {
         t.track_id: {f: _box_or_none(b) for f, b in t.frames.items()} for t in gt_tracklets
@@ -119,10 +145,10 @@ def evaluate(
         for t in pred_tracklets
     }
 
-    frame_ids = sorted({f for frames in gt_map.values() for f in frames})
-    if not frame_ids:
-        pred_only_frames = {f for frames in pred_by_id.values() for f in frames}
-        frame_ids = sorted(pred_only_frames)
+    frame_ids = sorted(
+        {f for frames in gt_map.values() for f in frames}
+        | {f for frames in pred_by_id.values() for f in frames}
+    )
     total_frames = len(frame_ids)
 
     visible = {
@@ -192,7 +218,9 @@ def evaluate(
         if total_gt_with_obs
         else 0.0,
         "fragmentations": int(fragmentations),
-        "mean_center_error_px": float(np.mean(center_err)) if center_err else 0.0,
+        "mean_center_error_px": float(np.mean(center_err)) if center_err else None,
+        "mota": 1.0 - (fn + fp + id_switches) / (tp + fn) if (tp + fn) else None,
+        "idf1": _idf1(gt_map, pred_by_id, iou_threshold),
         "tp": int(tp),
         "fp": int(fp),
         "fn": int(fn),

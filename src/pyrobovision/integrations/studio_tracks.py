@@ -61,7 +61,11 @@ def track_record(track: Any) -> Optional[Dict[str, Any]]:
 class TracksExport:
     """Accumulate per-frame tracker state and write Studio's tracks export."""
 
-    def __init__(self, clip_id: str, max_age: int = 30) -> None:
+    def __init__(self, clip_id: str, max_age: int = 30, fps: Optional[float] = None) -> None:
+        """``fps`` times frames that are added without a ``timestamp_ns`` (frame / fps)."""
+        if fps is not None and not fps > 0:
+            raise ValueError("fps must be positive")
+        self.fps = fps
         self.clip_id = str(clip_id)
         self.max_age = int(max_age)
         self.frames: List[Dict[str, Any]] = []
@@ -76,16 +80,23 @@ class TracksExport:
 
         Passing the tracker exports all of its live tracks; passing the list
         ``update()`` returned exports only those (confirmed) tracks.
+
+        Raises:
+            ValueError: no ``timestamp_ns`` and the export has no ``fps``.
         """
         if hasattr(tracks_or_tracker, "get_all_tracks"):
             tracks = tracks_or_tracker.get_all_tracks()
         else:
             tracks = list(tracks_or_tracker)
         index = len(self.frames) if frame is None else int(frame)
+        if timestamp_ns is None:
+            if self.fps is None:
+                raise ValueError("pass timestamp_ns, or create TracksExport with fps")
+            timestamp_ns = round(index * 1_000_000_000 / self.fps)
         rows = [r for r in (track_record(t) for t in tracks) if r is not None]
         entry = {
             "frame": index,
-            "timestampNs": int(timestamp_ns) if timestamp_ns is not None else 0,
+            "timestampNs": int(timestamp_ns),
             "tracks": rows,
         }
         self.frames.append(entry)

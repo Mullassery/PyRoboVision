@@ -182,25 +182,24 @@ class LiDARProcessor:
         return neighbors
 
     def compute_normals(self, cloud: PointCloud, k: int = 10) -> np.ndarray:
-        if len(cloud.points) < k:
-            return np.zeros_like(cloud.points)
+        """Unit surface normal per point from its ``k`` nearest neighbours.
 
-        normals = np.zeros_like(cloud.points)
+        The sign of a normal is arbitrary. Rows are NaN where there is no
+        single plane to measure: fewer than 3 points, or neighbours on a line.
+        """
+        points = np.asarray(cloud.points, dtype=float)
+        normals = np.full((len(points), 3), np.nan)
+        if len(points) < 3:
+            return normals
 
-        for i in range(len(cloud.points)):
-            distances = np.linalg.norm(cloud.points - cloud.points[i], axis=1)
+        for i in range(len(points)):
+            distances = np.linalg.norm(points - points[i], axis=1)
             k_nearest = np.argsort(distances)[:k + 1]
-
-            patch = cloud.points[k_nearest] - cloud.points[i]
-
-            if len(patch) >= 3:
-                cov = np.cov(patch.T)
-                try:
-                    eigenvalues, eigenvectors = np.linalg.eig(cov)
-                    min_idx = np.argmin(np.abs(eigenvalues))
-                    normals[i] = eigenvectors[:, min_idx].real
-                except np.linalg.LinAlgError:
-                    normals[i] = np.array([0, 0, 1])
+            if len(k_nearest) < 3:
+                continue
+            eigenvalues, eigenvectors = np.linalg.eigh(np.cov(points[k_nearest].T))
+            if eigenvalues[1] > 1e-12 * max(eigenvalues[2], 1e-300) and eigenvalues[2] > 0:
+                normals[i] = eigenvectors[:, 0]
 
         return normals
 

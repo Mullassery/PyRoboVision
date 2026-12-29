@@ -49,6 +49,8 @@ dependencies = [
 
 [project.optional-dependencies]
 supervision = ["supervision>=0.20"]
+# GroundTruthDataset: reading PyRoboFrames (LeRobot v3.0) datasets
+datasets = ["pyarrow>=14"]
 dev = [
     "pytest>=7.4,<10.0",
     "pytest-cov>=4.1,<8.0",

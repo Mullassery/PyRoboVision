@@ -211,7 +211,8 @@ estimator.set_calibration(fx=500, fy=500, cx=320, cy=240)
 depth = estimator.estimate_depth(np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8))
 
 box = Box3DConverter().from_2d_bbox_and_depth(
-    bbox_2d=np.array([100, 100, 200, 200]), depth_map=depth.data, fx=500, fy=500, cx=320, cy=240)
+    bbox_2d=np.array([100, 100, 200, 200]), depth_map=depth.data, fx=500, fy=500, cx=320, cy=240,
+    length=1.8)  # one view cannot measure length; without it you get the visible depth range
 grid = OccupancyGridBuilder(grid_size=(100, 100), resolution=0.1).from_3d_bboxes([box])
 print(len(grid.get_occupied_cells()))
 ```
@@ -228,7 +229,8 @@ state = engine.update_gps(GPSData(timestamp=0.1, latitude=37.7749, longitude=-12
                                   altitude=10.0, speed=5.0, heading=90.0, accuracy=2.0))
 
 safe = SafetyValidator(max_acceleration=5.0, max_steering=45.0).correct_action(
-    proposed_action=[6.5, 50.0], context={"speed": 15.0})  # clamped to limits
+    [6.5, 50.0], state={"speed": 15.0, "min_distance_to_obstacle": 8.0})  # [5.0, 45.0]
+# Without the speed or the obstacle distance an action is reported unsafe.
 ```
 
 Evaluation (MOT + detection metrics, perturbations, reproducible reports):
@@ -245,6 +247,7 @@ eval_ = evaluate_detections({0: ([np.array([0, 0, 10, 10.])],
 
 report = build_eval_report(provenance={"schema_version": "provenance-v1",
                                        "scenario_id": "scn-x", "seed": 42,
+                                       "data_origin": "simulation",
                                        "producer": {"repo": "pyrobosimulator", "version": "0.12.6"}},
                            scenario={"fps": 30}, metrics={"mot": metrics},
                            diagnostics=[])
@@ -271,11 +274,14 @@ Beta (Development Status 4). Current source version is **3.4.0**; the latest PyP
 |---|---|---|---|
 | Tracking, hidden objects, ByteTrack | **Well** | Python tests with known paths | Real video |
 | Path prediction, sensor fusion, occupancy | **Well** | Python tests with made-up data | Real sensors |
+| 3D boxes, behavior, intent | **Well** | Python tests against known geometry | Real robots or traffic |
+| Reading PyRoboFrames datasets | **Well** | Datasets in the same file layout, and the PyRoboStudio hand-off check | Datasets without simulator ground truth |
 | Tracking scores (MOTA, IDF1, mAP) | **Well** | Python tests with known answers | A public benchmark |
-| Learning from examples, safety checks | **Partly** | Python tests with small models | A real robot. Do not use it as the only safety system |
+| Learning from examples, PPO, safety checks | **Partly** | Python tests with small models; PPO gradients checked numerically | A real robot. Do not use it as the only safety system |
 | Depth | **Partly** | The simple edge method, and MiDaS when it is installed | How accurate it is: the simple method does not measure real depth |
+| Model shrinking and export | **Partly** | int8 and float16 on a small PyTorch model; TensorRT with a stand-in | ONNX export, a real NVIDIA GPU |
 
-Last checked: 2026-12-23.
+Last checked: 2026-12-28.
 
 ## For AI agents
 

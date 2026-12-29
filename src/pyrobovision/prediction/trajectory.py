@@ -4,6 +4,12 @@ from abc import ABC, abstractmethod
 
 
 class MotionModel(ABC):
+    """Predicts from positions sampled ``dt`` apart, in steps of the same ``dt``.
+
+    Because input and output use the same step, the predicted positions do not
+    depend on ``dt``; it is accepted so callers can pass their sample period.
+    """
+
     @abstractmethod
     def predict(self, positions: np.ndarray, dt: float = 1.0) -> np.ndarray:
         pass
@@ -36,24 +42,19 @@ class ConstantAccelerationModel(MotionModel):
         if len(positions) < 3:
             return ConstantVelocityModel().predict(positions, dt)
 
-        velocity = positions[-1] - positions[-2]
-        acceleration = (positions[-1] - 2 * positions[-2] + positions[-3]) / (dt ** 2)
-        next_pos = positions[-1] + velocity * dt + 0.5 * acceleration * (dt ** 2)
-        return next_pos
+        return self.predict_trajectory(positions, 1, dt)[0]
 
     def predict_trajectory(self, positions: np.ndarray, horizon: int, dt: float = 1.0) -> np.ndarray:
         if len(positions) < 3:
             return ConstantVelocityModel().predict_trajectory(positions, horizon, dt)
 
-        velocity = positions[-1] - positions[-2]
-        acceleration = (positions[-1] - 2 * positions[-2] + positions[-3]) / (dt ** 2)
+        # Per-step displacement and acceleration. The last displacement is the
+        # velocity half a step ago, so add half a step of acceleration.
+        acceleration = positions[-1] - 2 * positions[-2] + positions[-3]
+        velocity = positions[-1] - positions[-2] + 0.5 * acceleration
 
-        trajectory = []
-        for t in range(1, horizon + 1):
-            next_pos = positions[-1] + velocity * t * dt + 0.5 * acceleration * (t * dt) ** 2
-            trajectory.append(next_pos)
-
-        return np.array(trajectory)
+        steps = np.arange(1, horizon + 1)[:, None]
+        return positions[-1] + velocity * steps + 0.5 * acceleration * steps**2
 
 
 _TORCH_REGRESSOR_CLS = None
@@ -208,7 +209,7 @@ class LearnedTrajectoryModel(MotionModel):
                 .cpu()
                 .numpy()[0]
             )
-        return np.asarray(positions[-1], dtype=np.float32) + pred_velocity * dt
+        return np.asarray(positions[-1], dtype=np.float32) + pred_velocity
 
     def predict_trajectory(self, positions: np.ndarray, horizon: int, dt: float = 1.0) -> np.ndarray:
         self._require_fitted()
@@ -259,4 +260,4 @@ class TrajectoryPredictor:
     def compute_final_displacement_error(self, predicted: np.ndarray, ground_truth: np.ndarray) -> float:
         if len(predicted) > 0 and len(ground_truth) > 0:
             return float(np.linalg.norm(predicted[-1] - ground_truth[-1]))
-        return 0.0
+        return float("nan")

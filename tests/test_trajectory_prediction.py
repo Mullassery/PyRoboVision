@@ -74,7 +74,7 @@ class TestConstantAccelerationModel:
         positions = np.array([[0, 0], [1, 0], [3, 0]])
 
         result = model.predict(positions)
-        expected = np.array([5.5, 0])
+        expected = np.array([6, 0])  # 0, 1, 3, 6: each step one longer
         assert np.allclose(result, expected)
 
     def test_predict_trajectory(self):
@@ -171,7 +171,7 @@ class TestTrajectoryPredictor:
 
         fde = predictor.compute_final_displacement_error(predicted, ground_truth)
 
-        assert fde == 0.0
+        assert np.isnan(fde)  # nothing to compare is not a perfect score
 
     def test_update(self):
         predictor = TrajectoryPredictor()

@@ -39,16 +39,31 @@ class ConstraintChecker:
         }
 
     def check_constraint(self, name: str, state: Dict) -> Tuple[bool, float]:
+        """``(satisfied, value)``. Fails closed.
+
+        A constraint whose function raises ``KeyError`` (the state lacks a
+        measurement it needs) or gives NaN is not satisfied, with value NaN.
+
+        Raises:
+            KeyError: no constraint of that name is registered.
+        """
         if name not in self.constraints:
-            return True, 0.0
+            raise KeyError(f"unknown constraint {name!r}")
 
         constraint_data = self.constraints[name]
         constraint_fn = constraint_data["fn"]
         threshold = constraint_data["threshold"]
 
-        value = constraint_fn(state)
+        try:
+            value = constraint_fn(state)
+        except KeyError:
+            value = float("nan")
 
-        is_satisfied = value <= threshold
+        if np.isnan(value):
+            self.constraint_stats[name]["violations"] += 1
+            return False, float("nan")
+
+        is_satisfied = bool(value <= threshold)
 
         self.constraint_stats[name]["avg_value"] = (
             0.9 * self.constraint_stats[name]["avg_value"] + 0.1 * value
@@ -76,12 +91,17 @@ class ConstraintChecker:
                 all_satisfied = False
 
                 threshold = self.constraints[constraint_name]["threshold"]
-                severity = min(1.0, (value - threshold) / (threshold + 1e-8))
+                if np.isnan(value):
+                    severity = 1.0
+                    message = f"Constraint '{constraint_name}' cannot be checked: measurement missing"
+                else:
+                    severity = min(1.0, (value - threshold) / (threshold + 1e-8))
+                    message = f"Constraint '{constraint_name}' violated: {value:.4f} > {threshold:.4f}"
 
                 violation = SafetyViolation(
                     constraint_name=constraint_name,
                     severity=severity,
-                    message=f"Constraint '{constraint_name}' violated: {value:.4f} > {threshold:.4f}",
+                    message=message,
                 )
 
                 violations.append(violation)
@@ -107,7 +127,20 @@ class ConstraintChecker:
 
 
 class SafetyValidator:
-    def __init__(self, max_acceleration: float = 5.0, max_steering: float = 45.0, min_distance: float = 1.0):
+    """Checks ``[acceleration, steering_angle]`` actions against fixed limits.
+
+    ``state`` must hold ``speed`` and ``min_distance_to_obstacle``. If either
+    is missing the action is reported unsafe, because it cannot be checked.
+    """
+
+    def __init__(
+        self,
+        max_acceleration: float = 5.0,
+        max_steering: float = 45.0,
+        min_distance: float = 1.0,
+        max_speed: float = 30.0,
+    ):
+        self.max_speed = max_speed
         self.max_acceleration = max_acceleration
         self.max_steering = max_steering
         self.min_distance = min_distance
@@ -130,17 +163,19 @@ class SafetyValidator:
 
         self.constraint_checker.register_constraint(
             "collision_risk",
-            lambda state: 1.0 / (state.get("min_distance_to_obstacle", self.min_distance) + 1e-8),
+            lambda state: 1.0 / max(state["min_distance_to_obstacle"], 1e-8),
             threshold=1.0 / self.min_distance,
         )
 
         self.constraint_checker.register_constraint(
             "speed_limit",
-            lambda state: state.get("speed", 0.0),
-            threshold=30.0,
+            lambda state: state["speed"],
+            threshold=self.max_speed,
         )
 
     def validate_action(self, action: np.ndarray, state: Dict) -> Tuple[bool, List[SafetyViolation]]:
+        """``(is_safe, violations)``; ``state`` is not modified."""
+        state = dict(state)
         if len(action) >= 1:
             state["acceleration"] = action[0]
 
@@ -164,20 +199,34 @@ class SafetyValidator:
 
         return all_safe, all_violations
 
+    def limit_action(self, action: np.ndarray) -> np.ndarray:
+        """The action clipped to the acceleration and steering limits."""
+        limited = np.array(action, dtype=float)
+        if len(limited) >= 1:
+            limited[0] = np.clip(limited[0], -self.max_acceleration, self.max_acceleration)
+        if len(limited) >= 2:
+            limited[1] = np.clip(limited[1], -self.max_steering, self.max_steering)
+        return limited
+
     def correct_action(self, action: np.ndarray, state: Dict) -> np.ndarray:
-        corrected_action = action.copy()
+        """The nearest action this validator allows.
 
-        is_safe, violations = self.validate_action(action, state)
+        Limits are clipped. Too close to an obstacle: full braking. Over the
+        speed limit, or speed or distance unknown: no further acceleration.
+        This reduces a violation; it does not guarantee a safe outcome.
+        """
+        corrected = self.limit_action(action)
+        _, violations = self.validate_action(action, state)
+        if len(corrected) == 0:
+            return corrected
 
-        if not is_safe:
-            for violation in violations:
-                if "acceleration_limit" in violation.constraint_name:
-                    corrected_action[0] = np.clip(corrected_action[0], -self.max_acceleration, self.max_acceleration)
+        for violation in violations:
+            if violation.constraint_name == "collision_risk" and "min_distance_to_obstacle" in state:
+                corrected[0] = -self.max_acceleration
+            elif violation.constraint_name in ("collision_risk", "speed_limit"):
+                corrected[0] = min(corrected[0], 0.0)
 
-                elif "steering_limit" in violation.constraint_name:
-                    corrected_action[1] = np.clip(corrected_action[1], -self.max_steering, self.max_steering)
-
-        return corrected_action
+        return corrected
 
     def get_safety_metrics(self) -> Dict:
         stats = self.constraint_checker.get_statistics()

@@ -11,6 +11,49 @@ was not retroactively reconstructed into this format — see `git log` and
 
 ## [Unreleased]
 
+### Added
+- `GroundTruthDataset`: reads PyRoboFrames datasets (ground-truth boxes per camera, timestamps,
+  recording clock, provenance) straight into the tracker, `evaluate` and `build_eval_report`.
+  Needs the new `datasets` extra (pyarrow).
+- `evaluate` returns `mota` and `idf1`.
+- `Detection` is exported from `pyrobovision`, as the README example expects.
+- `TracksExport(fps=...)`, `TrainingConfig.policy_optimizer`, `SafetyValidator.limit_action`,
+  `Trainer(safety_validator=...)`, `Trainer.checkpoints`.
+
+### Fixed: results that were made up or wrong
+- `PolicyOptimizer.update` reported losses without changing a single weight. It now runs PPO.
+- `BBox3D.intersection_over_union` was derived from the centre distance. It is now the exact
+  overlap of the two oriented boxes.
+- `from_2d_bbox_and_depth` set the length to half the distance to the camera. Pass `length`;
+  otherwise it is the visible depth range, a lower bound. No valid depth raises `ValueError`.
+- `from_point_cloud` paired axis-aligned sizes with a rotated frame; an empty cloud became a 1 m cube.
+- `BehaviorAnalyzer.is_collision_course` was true whenever either object moved.
+- Braking was never detected: `BehaviorAnalyzer` and `predict_multiple_intents` tested a vector
+  length for being negative. `predict_multiple_intents` reported braking as `ACCELERATE`.
+- `predict_collision_intent` counted objects moving apart as a collision, and
+  `estimate_evasion_trajectory` answered "stand still" to a head-on approach.
+- `SensorFusionEngine` trusted a GPS fix more the worse its accuracy, mixed two axis orders,
+  integrated gravity, and stored the same state object for every history entry.
+- `SafetyValidator` treated an unknown obstacle distance as safe, and `check_constraint` passed
+  constraints that do not exist.
+- `quantize_model` failed on every call and quoted "~4x". It now works and returns measured sizes.
+- `export_to_tensorrt` built an empty network instead of the parsed model.
+- `min_hits` was ignored, and tracks were matched at their last seen position instead of the
+  predicted one.
+- `mean_center_error_px` was 0.0, a perfect score, when nothing matched; it is now `None`.
+  Predictions in frames without ground truth count as false positives.
+- Behavior cloning applied dropout while predicting, left it out of the gradient, and dropped the
+  last partial batch.
+
+### Changed (check your code)
+- Fusion positions and velocities are east-north-up. Position used to be north-east.
+- Fusion removes gravity from the accelerometer; pass `gravity=0` if your sensor already does.
+- `ConstantAccelerationModel` reproduces constant acceleration exactly (0, 1, 3 continues with 6,
+  not 5.5), and no motion model depends on `dt`, which never matched its input sampling.
+- `TracksExport.add_frame` needs `timestamp_ns` or an `fps`; it used to write 0.
+- `hit_streak` restarts after a missed frame. LiDAR normals that cannot be measured are NaN.
+- Behavior-cloning `total_loss` is the mean squared error it minimizes; the KL value is a diagnostic.
+
 ### Changed
 - `DepthEstimator()` with no `model` still uses the Sobel-edge `heuristic` placeholder but
   now emits `PlaceholderDepthWarning` on its first estimate. Pass `model="heuristic"` to
