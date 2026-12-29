@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "PyRoboVision: A Modular Python Framework for Multi-Object Tracking, Trajectory Prediction, and Robotic Perception"
-version: "3.4.0"
-date-released: "2026-10-28"
+version: "4.0.0"
+date-released: "2026-12-30"
 authors:
   - family-names: "Mullassery"
     given-names: "Georgi Mammen"

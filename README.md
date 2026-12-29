@@ -264,7 +264,7 @@ harder = add_noise(contrast(motion_blur(frame, 9, 30), 1.5), sigma=10.0, seed=0)
 
 ## Project status
 
-Beta (Development Status 4). Current source version is **3.4.0**; the latest PyPI release is **3.3.1**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **354 passed / 9 skipped** in the local suite; the skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
+Beta (Development Status 4). Version **4.0.0**. `tracking/` and `prediction/` are implemented and tested; supporting utilities (perception, fusion, learning) are real but minimal. **412 passed / 15 skipped** without PyTorch; most skips are optional torch/MiDaS paths that run when the `[depth]` extra is installed. `black` / `mypy` are not enforced in CI today. See [docs/internal/ROADMAP_HONEST.md](docs/internal/ROADMAP_HONEST.md).
 
 ## What is tested
 
@@ -281,7 +281,7 @@ Beta (Development Status 4). Current source version is **3.4.0**; the latest PyP
 | Depth | **Partly** | The simple edge method, and MiDaS when it is installed | How accurate it is: the simple method does not measure real depth |
 | Model shrinking and export | **Partly** | int8 and float16 on a small PyTorch model; TensorRT with a stand-in | ONNX export, a real NVIDIA GPU |
 
-Last checked: 2026-12-28.
+Last checked: 2026-12-30.
 
 ## For AI agents
 
@@ -295,7 +295,7 @@ Canonical facts for automated tooling and coding agents:
 | Core entry points | `MOTTracker`, `ByteTrackTracker`, `TrajectoryPredictor`, `AlpamayoTrajectoryAdapter` |
 | Eval entry points | `evaluate()` (MOT), `evaluate_detections()`/`average_precision()`, `build_eval_report()`/`to_json()`, `perturbation.py` (ECOSYSTEM Phase 3) |
 | Source layout | `src/pyrobovision/{tracking,prediction,perception,fusion,learning,behavior,intent}` |
-| Tests | `pip install -e ".[dev]"` then `pytest tests/ -v` |
+| Tests | `pip install -e ".[dev,datasets]"` then `pytest tests/ -v` |
 | Coverage | `pytest tests/ --cov=src/pyrobovision --cov-report=term-missing` |
 | Lint / format | `ruff check src/pyrobovision/`, `black src/ tests/`, `isort src/ tests/` |
 | GPU needed? | **No** for tracker, predictor, adapters, or tests |
