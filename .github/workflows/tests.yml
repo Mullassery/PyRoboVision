@@ -12,9 +12,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e ".[dev]"
+        # Without `datasets` (pyarrow) the PyRoboFrames dataset tests skip themselves.
+        run: pip install -e ".[dev,datasets]"
       - name: Test
-        run: pytest tests/ -v
+        run: pytest tests/ -v -rs
 
   # Separate job (not folded into the matrix above) so torch + the MiDaS
   # weight download stay off the default fast/offline path: this is the one

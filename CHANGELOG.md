@@ -11,6 +11,20 @@ was not retroactively reconstructed into this format — see `git log` and
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-30
+
+The first version on PyPI since 3.3.1, so it also brings everything listed under 3.4.0.
+
+### Before you upgrade
+Code written for 3.3.1 still runs, but some of its results change without an error:
+- **Sensor fusion positions and velocities are east, north, up.** Positions were north, east. Swap
+  the first two values wherever you read or store them.
+- **Fusion removes gravity from the accelerometer.** Pass `gravity=0` if your sensor already does.
+- **Numbers that were made up are now computed**, so scores, braking and collision warnings, 3D box
+  overlaps and predicted paths differ. Check thresholds you tuned against the old ones.
+- `mean_center_error_px` is `None`, not 0.0, when nothing matched.
+- `from_2d_bbox_and_depth` raises `ValueError` when there is no valid depth.
+
 ### Added
 - `GroundTruthDataset`: reads PyRoboFrames datasets (ground-truth boxes per camera, timestamps,
   recording clock, provenance) straight into the tracker, `evaluate` and `build_eval_report`.
@@ -65,6 +79,8 @@ was not retroactively reconstructed into this format — see `git log` and
   `downsample`, `calibrate_metric_scale` and `fuse_with_lidar`.
 
 ## [3.4.0] - 2026-12-07
+
+Never published to PyPI; 4.0.0 includes it.
 
 ### Added (robotics ecosystem)
 - `pyrobovision.eval`: MOT metrics (SORT conventions), detection precision/recall/F1 sweep with 11-point AP, pure-NumPy perturbations, and the reproducible `eval-report-v1` format.
